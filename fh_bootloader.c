@@ -15,7 +15,7 @@
 #include "usart.h"
 #include "main.h"
 
-#define FH_BL_UART huart2
+#define FH_BL_UART huart1
 
 #define  FH_BL_KEY_PRESSED  1  // 按键按下状态，GPIO读取到0
 #define  FH_BL_KEY_RELEASED 0
@@ -29,8 +29,7 @@ int fh_bl_packet_send(uint8_t *data, uint16_t len)
 
 int fh_key_get_state(void)
 {
-    // return HAL_GPIO_ReadPin(key_GPIO_Port, key_Pin); // TODO: 实现按键状态读取函数，返回1表示按键按下，0表示按键未按下
-    return 0;
+    return HAL_GPIO_ReadPin(key_GPIO_Port, key_Pin); // TODO: 实现按键状态读取函数，返回1表示按键按下，0表示按键未按下
 }
 
 static fh_bl_upgrade_check_cb_t upgrade_check_cb = NULL; // 用户自定义升级检测回调
@@ -201,10 +200,12 @@ static fh_bl_upgrade_type_e fh_bl_update_check(fh_bl_info_t *info)
     if (fh_key_get_state() == FH_BL_KEY_PRESSED) { // 按住按键开机
         FH_BL_PRINT("key pressed, enter upgrade mode\r\n");
         return FH_BL_UPGRADE_TYPE_KEY; // 进入升级模式
-    } else if (info->upgrade_flag == 1) {
-        FH_BL_PRINT("upgrade flag set, enter upgrade mode\r\n");
-        return FH_BL_UPGRADE_TYPE_FLAG; // 进入升级模式
-    } else if (upgrade_check_cb) { // 用户自定义检测(如SD卡固件文件)
+    }
+    // } else if (info->upgrade_flag == 1) {
+    //     FH_BL_PRINT("upgrade flag set, enter upgrade mode\r\n");
+    //     return FH_BL_UPGRADE_TYPE_FLAG; // 进入升级模式
+    // }
+    else if (upgrade_check_cb) { // 用户自定义检测(如SD卡固件文件)
         return upgrade_check_cb(info);
     } else {
         return FH_BL_UPGRADE_TYPE_NONE; // 正常启动
@@ -229,7 +230,7 @@ static int fh_bl_update(size_t *app_size)
     pack_id_idx = 0;                        //重置数据包ID
     for (;;) {
         uint8_t buf;
-        if (Read_RingBuff(&Uart2_RingBuff, &buf) == RINGBUFF_ERR) {
+        if (Read_RingBuff(&Uart1_RingBuff, &buf) == RINGBUFF_ERR) {
             continue;
         }
         if (fh_stream_unpack(buf, freame) != FH_STREAM_EVENT_FRAME_RECEIVED) {
@@ -336,7 +337,7 @@ void fh_bl_boot(void)
         int update_ret = 0;
         if (ret == FH_BL_UPGRADE_TYPE_SD && upgrade_exec_cb) { // SD卡升级走用户自定义回调
             update_ret = upgrade_exec_cb(&app_size);
-        } else { // 默认UART升级
+        } else if (ret == FH_BL_UPGRADE_TYPE_KEY) { // 默认UART升级
             update_ret = fh_bl_update(&app_size);
         }
         if (update_ret != 0) {
