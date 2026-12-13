@@ -43,36 +43,39 @@ void fh_bl_register_upgrade(fh_bl_upgrade_check_cb_t check_cb, fh_bl_upgrade_exe
 
 int fh_bl_info_write(fh_bl_info_t *info)
 {
+    uint32_t original_crc = info->info_crc; // 保存原始CRC值
     info->magic = FH_BL_INFO_MAGIC; // 设置magic
     info->info_crc = 0; // 先把CRC字段清零，计算CRC时不包含CRC字段本身
     info->info_crc = fh_sw_crc32((uint8_t *)info, sizeof(fh_bl_info_t)); // 计算info区数据的CRC
-    HAL_FLASH_Unlock(); // 解锁FLASH
-    // 先擦除info区所在的扇区，再写入数据
-    FLASH_EraseInitTypeDef FlashEraseInit;
-    HAL_StatusTypeDef FlashStatus = HAL_OK;
-    uint32_t SectorError = 0;
-    FlashEraseInit.TypeErase = FLASH_TYPEERASE_SECTORS;     //擦除类型，扇区擦除
-    FlashEraseInit.Sector = FH_BL_INFO_SECTOR; //要擦除的扇区
-    FlashEraseInit.NbSectors = 1;                           //一次只擦除一个扇区
-    FlashEraseInit.VoltageRange = FLASH_VOLTAGE_RANGE_3;    //电压范围，VCC=2.7~3.6V之间!!
-    if (HAL_FLASHEx_Erase(&FlashEraseInit, &SectorError) != HAL_OK)
-    {
-        return -1; //发生错误了
-    }
-
-    FlashStatus = FLASH_WaitForLastOperation(20000); //等待上次操作完成
-    if (FlashStatus != HAL_OK)
-    {
-        return -1; //发生错误了
-    }
-    for (uint16_t i = 0; i < sizeof(fh_bl_info_t); i += 4) {
-        uint32_t word = *(uint32_t *)((uint8_t *)info + i); // 取4字节数据
-        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD, FH_BL_INFO_ADDR + i, word) != HAL_OK) {
-            HAL_FLASH_Lock(); // 上锁FLASH
-            return -1; // 写入失败
+    if (info->info_crc != original_crc) { // 如果CRC不一致，说明info区数据被修改过，需要写入flash
+        HAL_FLASH_Unlock(); // 解锁FLASH
+        // 先擦除info区所在的扇区，再写入数据
+        FLASH_EraseInitTypeDef FlashEraseInit;
+        HAL_StatusTypeDef FlashStatus = HAL_OK;
+        uint32_t SectorError = 0;
+        FlashEraseInit.TypeErase = FLASH_TYPEERASE_SECTORS;     //擦除类型，扇区擦除
+        FlashEraseInit.Sector = FH_BL_INFO_SECTOR; //要擦除的扇区
+        FlashEraseInit.NbSectors = 1;                           //一次只擦除一个扇区
+        FlashEraseInit.VoltageRange = FLASH_VOLTAGE_RANGE_3;    //电压范围，VCC=2.7~3.6V之间!!
+        if (HAL_FLASHEx_Erase(&FlashEraseInit, &SectorError) != HAL_OK)
+        {
+            return -1; //发生错误了
         }
+
+        FlashStatus = FLASH_WaitForLastOperation(20000); //等待上次操作完成
+        if (FlashStatus != HAL_OK)
+        {
+            return -1; //发生错误了
+        }
+        for (uint16_t i = 0; i < sizeof(fh_bl_info_t); i += 4) {
+            uint32_t word = *(uint32_t *)((uint8_t *)info + i); // 取4字节数据
+            if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD, FH_BL_INFO_ADDR + i, word) != HAL_OK) {
+                HAL_FLASH_Lock(); // 上锁FLASH
+                return -1; // 写入失败
+            }
+        }
+        HAL_FLASH_Lock(); // 上锁FLASH
     }
-    HAL_FLASH_Lock(); // 上锁FLASH
     return 0; // 写入成功
 }
 
