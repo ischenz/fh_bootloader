@@ -19,6 +19,8 @@
 #define FH_BL_INFO_SECTOR FLASH_SECTOR_3 // bootloader信息存放扇区
 #define FH_BL_APP_SECTOR  FLASH_SECTOR_4 // app存放扇区
 #define FH_BL_APP_SECTOR_NUM 4
+#define FH_APP_METADATA_ADDR (FH_BL_APP_ADDR + 0x200) // app metadata存放地址
+#define APP_METADATA_MAGIC     0x42424D44UL /* "BBMD" */
 
 typedef enum { // 开机 或者升级
     FH_BL_UPGRADE_TYPE_NONE = 0, // 正常启动
@@ -33,10 +35,12 @@ typedef struct
 
     /* 基础信息 */
     uint32_t boot_version;       // Bootloader版本
+    char boot_build_time[24];      // Bootloader编译时间戳
     uint32_t app_version;        // 应用版本
-    uint32_t app_build_time;      // 应用编译时间戳
     uint32_t app_size;           // 应用大小
     uint32_t app_addr;           // 应用地址
+    char app_name[16];           // 应用名称
+    char app_build_time[24];      // 应用编译时间戳
 
     /* 升级控制 */
     uint32_t upgrade_flag;       // 升级标志
@@ -51,7 +55,24 @@ typedef struct
 
 } fh_bl_info_t;
 
-void fh_bl_boot(void);
+typedef struct {
+    uint32_t magic;
+    uint16_t struct_size;
+    uint16_t format_version;
+    uint32_t app_version;
+    uint32_t app_addr;
+    uint16_t reserved;
+    char app_name[16]; /* NUL terminated */
+    char build_time[24]; /* __DATE__ " " __TIME__, NUL terminated */
+} fh_app_metadata_t;
+
+typedef enum {
+    BL_BOOT_SUCCESS = 0,
+    BL_BOOT_NEED_UPGRADE = 1,
+
+} fh_bl_boot_status_e;
+
+fh_bl_boot_status_e fh_bl_boot(void);
 int fh_bl_info_read(fh_bl_info_t *info);
 int fh_bl_info_write(fh_bl_info_t *info);
 

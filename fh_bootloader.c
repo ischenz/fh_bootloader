@@ -269,16 +269,35 @@ static int fh_bl_update(size_t *app_size)
     return 0;
 }
 
+int fh_bl_read_app_metadata(fh_bl_info_t *info)
+{
+    // Implementation for reading app metadata
+    fh_app_metadata_t *metadata = (fh_app_metadata_t *)FH_APP_METADATA_ADDR;
+    if (metadata->magic != APP_METADATA_MAGIC) {
+        FH_BL_PRINT("app metadata magic mismatch\r\n");
+        return -1; // Metadata magic mismatch
+    }
+    // Copy metadata to info structure
+    strncpy(info->app_name, metadata->app_name, sizeof(info->app_name) - 1);
+    info->app_name[sizeof(info->app_name) - 1] = '\0';
+    strncpy(info->app_build_time, metadata->build_time, sizeof(info->app_build_time) - 1);
+    info->app_build_time[sizeof(info->app_build_time) - 1] = '\0';
+    info->app_version = metadata->app_version;
+    info->app_addr = metadata->app_addr;
+    return 0;
+}
+
 static void fh_bl_hello(fh_bl_info_t *info)
 {
-    time_t t = (time_t)(info->app_build_time);
     FH_BL_PRINT("\r\n");
     FH_BL_PRINT("=================fh bootloader v1.0=====================\r\n");
-    FH_BL_PRINT("bootloader version: %lx\r\n", info->boot_version);
-    FH_BL_PRINT("upgrade flag: %lu\r\n", info->upgrade_flag);
-    FH_BL_PRINT("app version: %lx\r\n", info->app_version);
-    FH_BL_PRINT("app build time: %s\r\n", ctime(&t));
-    FH_BL_PRINT("app size: %lu B\r\n", info->app_size);
+    FH_BL_PRINT("Bootloader version: %08lx\r\n", info->boot_version);
+    FH_BL_PRINT("Bootloader build time: %s\r\n", info->boot_build_time);
+    FH_BL_PRINT("Software upgrade flag: %lu\r\n", info->upgrade_flag);
+    FH_BL_PRINT("App name: %s\r\n", info->app_name);
+    FH_BL_PRINT("App version: %08lx\r\n", info->app_version);
+    FH_BL_PRINT("App build time: %s\r\n", info->app_build_time);
+    FH_BL_PRINT("App size: %lu B\r\n", info->app_size);
     FH_BL_PRINT("=========================================================\r\n");
     FH_BL_PRINT("=========================================================\r\n");
 }
@@ -323,39 +342,57 @@ static int fh_bl_jmp_to_app(int app_addr)
     return -2;
 }
 
-void fh_bl_boot(void)
+
+fh_bl_info_t bl_info = {
+    .boot_build_time = __DATE__ " " __TIME__,
+    .boot_version = FH_BL_VERSION,
+};
+
+int fh_bl_upgrade(fh_bl_upgrade_type_e upgrade_type) 
 {
-    int ret = 0;
     size_t app_size = 0;
-    fh_bl_info_t bl_info;
-    fh_bl_info_read(&bl_info);
-    bl_info.boot_version = FH_BL_VERSION; // 设置bootloader版本
-    fh_bl_hello(&bl_info);
-    ret = fh_bl_update_check(&bl_info);
-    if (ret != FH_BL_UPGRADE_TYPE_NONE) // 需要升级
-    {
-        int update_ret = 0;
-        if (ret == FH_BL_UPGRADE_TYPE_SD && upgrade_exec_cb) { // SD卡升级走用户自定义回调
-            update_ret = upgrade_exec_cb(&app_size);
-        } else if (ret == FH_BL_UPGRADE_TYPE_KEY) { // 默认UART升级
-            update_ret = fh_bl_update(&app_size);
-        }
-        if (update_ret != 0) {
-            // 处理升级失败的情况 软重启
-            NVIC_SystemReset();
-        }
-        FH_BL_PRINT("app upgrade success, size: %u B\r\n", app_size);
-        bl_info.app_size = app_size; // 设置app大小
-        bl_info.upgrade_flag = 0; // 下载固件后清除升级标志
+    int update_ret = 0;
+    if (upgrade_type == FH_BL_UPGRADE_TYPE_SD && upgrade_exec_cb) { // SD卡升级走用户自定义回调
+        update_ret = upgrade_exec_cb(&app_size);
+    } else if (upgrade_type == FH_BL_UPGRADE_TYPE_KEY) { // 默认UART升级
+        update_ret = fh_bl_update(&app_size);
     }
-    FH_BL_PRINT("boot\r\n");
-    HAL_Delay(1000);
-    fh_bl_info_write(&bl_info);
-    ret = fh_bl_jmp_to_app(FH_BL_APP_ADDR);
-    if ( ret != 0) {
-        FH_BL_PRINT("MSP Err!!!\r\n");
-        FH_BL_PRINT("Reboot ...\r\n");
-        HAL_Delay(2000);
+    if (update_ret != 0) {
+        // 处理升级失败的情况 软重启
         NVIC_SystemReset();
     }
+    FH_BL_PRINT("app upgrade success, size: %u B\r\n", app_size);
+    bl_info.app_size = app_size; // 设置app大小
+    bl_info.upgrade_flag = 0; // 下载固件后清除升级标志
+    FH_BL_PRINT("Upgrade OK! reboot...\r\n");
+    HAL_Delay(100);
+    fh_bl_info_write(&bl_info);
+    NVIC_SystemReset(); // 重启系统
+    return 0;
+}
+
+fh_bl_boot_status_e fh_bl_boot(void)
+{
+    fh_bl_boot_status_e ret = BL_BOOT_SUCCESS;
+    fh_bl_info_read(&bl_info);
+    fh_bl_read_app_metadata(&bl_info);
+    fh_bl_hello(&bl_info);
+    fh_bl_upgrade_type_e upgrade_type = fh_bl_update_check(&bl_info);
+    if (upgrade_type != FH_BL_UPGRADE_TYPE_NONE) { // 需要升级
+        ret = BL_BOOT_NEED_UPGRADE;
+        FH_BL_PRINT("enter upgrade mode\r\n");
+        fh_bl_upgrade(upgrade_type);
+    } else { // 正常启动app
+        ret = BL_BOOT_SUCCESS;
+        fh_bl_info_write(&bl_info);
+        FH_BL_PRINT("Boot to app...\r\r\r\r\r\r\r\r\n");
+        if (fh_bl_jmp_to_app(FH_BL_APP_ADDR) != 0) {
+            FH_BL_PRINT("failed to jump to app\r\n");
+            FH_BL_PRINT("MSP Err!!!\r\n");
+            FH_BL_PRINT("Reboot ...\r\n");
+            HAL_Delay(2000);
+            NVIC_SystemReset();
+        }
+    }
+    return ret; 
 }
