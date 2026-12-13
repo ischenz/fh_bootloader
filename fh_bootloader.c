@@ -343,10 +343,7 @@ static int fh_bl_jmp_to_app(int app_addr)
 }
 
 
-fh_bl_info_t bl_info = {
-    .boot_build_time = __DATE__ " " __TIME__,
-    .boot_version = FH_BL_VERSION,
-};
+fh_bl_info_t bl_info;
 
 int fh_bl_upgrade(fh_bl_upgrade_type_e upgrade_type) 
 {
@@ -375,6 +372,9 @@ fh_bl_boot_status_e fh_bl_boot(void)
 {
     fh_bl_boot_status_e ret = BL_BOOT_SUCCESS;
     fh_bl_info_read(&bl_info);
+    strncpy(bl_info.boot_build_time, __DATE__ " " __TIME__, sizeof(bl_info.boot_build_time) - 1);
+    bl_info.boot_build_time[sizeof(bl_info.boot_build_time) - 1] = '\0';
+    bl_info.boot_version = FH_BL_VERSION; // 更新bootloader版本
     fh_bl_read_app_metadata(&bl_info);
     fh_bl_hello(&bl_info);
     fh_bl_upgrade_type_e upgrade_type = fh_bl_update_check(&bl_info);
