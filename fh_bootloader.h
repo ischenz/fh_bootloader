@@ -72,7 +72,12 @@ typedef enum {
 
 } fh_bl_boot_status_e;
 
-fh_bl_boot_status_e fh_bl_boot(void);
+// 跳转APP前的用户自定义钩子: info为bootloader信息指针(已填充boot/app版本、app大小等),
+// 执行时机为APP指针校验通过后、关中断之前(此时外设与SysTick仍可用), 传NULL表示不使用
+typedef void (*fh_bl_pre_app_hook_t)(fh_bl_info_t *info);
+
+// pre_app_hook: 跳转APP前执行的用户钩子, 传NULL表示不使用
+fh_bl_boot_status_e fh_bl_boot(fh_bl_pre_app_hook_t pre_app_hook);
 int fh_bl_info_read(fh_bl_info_t *info);
 int fh_bl_info_write(fh_bl_info_t *info);
 

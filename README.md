@@ -67,7 +67,10 @@ STM32F407 系列串口升级 Bootloader，基于 STM32 HAL 库。支持通过 UA
 int main(void)
 {
     /* 初始化硬件与 UART2 后 */
-    fh_bl_boot();   // 不会返回，正常启动时直接跳转 APP
+    fh_bl_boot(NULL);   // 不会返回，正常启动时直接跳转 APP
+    // 传入钩子则在跳转 APP 前回调: fh_bl_boot(pre_app_hook);
+    // 钩子原型: void pre_app_hook(fh_bl_info_t *info)，info已填充boot/app版本等信息;
+    // 执行时外设与中断仍可用
 }
 ```
 

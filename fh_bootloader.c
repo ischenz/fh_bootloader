@@ -307,11 +307,13 @@ static void fh_bl_hello(fh_bl_info_t *info)
 
 /**
  * @brief 跳转至app程序
- * 
- * @param app_addr 
+ *
+ * @param app_addr
+ * @param pre_app_hook 跳转前执行的用户钩子, 为NULL则不执行
+ * @param info 传给钩子的bootloader信息指针
  * @return int 指针不合法返回-1
  */
-static int fh_bl_jmp_to_app(int app_addr)
+static int fh_bl_jmp_to_app(int app_addr, fh_bl_pre_app_hook_t pre_app_hook, fh_bl_info_t *info)
 {
     typedef void (*app_fun_t)(void);
     app_fun_t app_fun = (app_fun_t)*(uint32_t *)(app_addr + 4);
@@ -322,6 +324,10 @@ static int fh_bl_jmp_to_app(int app_addr)
     // 检查栈顶指针合法性
     if(((*(uint32_t*)app_addr)&0x2FFC0000) != 0x20000000) {   //检查栈顶地址是否合法.(0x2000 0000 ~ 0x2003 0000)
         return -1;
+    }
+    // 指针校验通过, 即将跳转APP, 先执行用户自定义钩子(此时外设与中断仍可用)
+    if (pre_app_hook) {
+        pre_app_hook(info);
     }
     __disable_irq();
     //停用 HAL 和系统节拍
@@ -371,7 +377,7 @@ int fh_bl_upgrade(fh_bl_upgrade_type_e upgrade_type)
     return 0;
 }
 
-fh_bl_boot_status_e fh_bl_boot(void)
+fh_bl_boot_status_e fh_bl_boot(fh_bl_pre_app_hook_t pre_app_hook)
 {
     fh_bl_boot_status_e ret = BL_BOOT_SUCCESS;
     fh_bl_info_read(&bl_info);
@@ -389,7 +395,7 @@ fh_bl_boot_status_e fh_bl_boot(void)
         ret = BL_BOOT_SUCCESS;
         fh_bl_info_write(&bl_info);
         FH_BL_PRINT("Boot to app...\r\r\r\r\r\r\r\r\n");
-        if (fh_bl_jmp_to_app(FH_BL_APP_ADDR) != 0) {
+        if (fh_bl_jmp_to_app(FH_BL_APP_ADDR, pre_app_hook, &bl_info) != 0) {
             FH_BL_PRINT("failed to jump to app\r\n");
             FH_BL_PRINT("MSP Err!!!\r\n");
             FH_BL_PRINT("Reboot ...\r\n");
