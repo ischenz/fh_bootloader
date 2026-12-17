@@ -2,7 +2,7 @@
  * @Author: ischen.x ischen.x@foxmail.com
  * @Date: 2026-04-17 10:21:07
  * @LastEditors: ischen.x ischen.x@foxmail.com
- * @LastEditTime: 2026-11-27 13:37:00
+ * @LastEditTime: 2026-12-17 14:36:04
  * 
  * Copyright (c) 2026 by fhchengz, All Rights Reserved. 
  */
@@ -17,19 +17,11 @@
 
 #define FH_BL_UART huart1
 
-#define  FH_BL_KEY_PRESSED  1  // 按键按下状态，GPIO读取到0
-#define  FH_BL_KEY_RELEASED 0
-
 #define FH_BL_PRINT printf
 
 int fh_bl_packet_send(uint8_t *data, uint16_t len)
 {
     return HAL_UART_Transmit(&FH_BL_UART, data, len, 100);
-}
-
-int fh_key_get_state(void)
-{
-    return HAL_GPIO_ReadPin(key_GPIO_Port, key_Pin); // TODO: 实现按键状态读取函数，返回1表示按键按下，0表示按键未按下
 }
 
 static fh_bl_upgrade_check_cb_t upgrade_check_cb = NULL; // 用户自定义升级检测回调
@@ -200,15 +192,15 @@ static int fh_bl_crc_check(uint32_t app_addr, uint32_t app_size, uint32_t app_cr
 static fh_bl_upgrade_type_e fh_bl_update_check(fh_bl_info_t *info)
 {
 
-    if (fh_key_get_state() == FH_BL_KEY_PRESSED) { // 按住按键开机
-        FH_BL_PRINT("key pressed, enter upgrade mode\r\n");
-        return FH_BL_UPGRADE_TYPE_KEY; // 进入升级模式
-    }
+    // if (fh_key_get_state() == FH_BL_KEY_PRESSED) { // 按住按键开机
+    //     FH_BL_PRINT("key pressed, enter upgrade mode\r\n");
+    //     return FH_BL_UPGRADE_TYPE_KEY; // 进入升级模式
+    // }
     // } else if (info->upgrade_flag == 1) {
     //     FH_BL_PRINT("upgrade flag set, enter upgrade mode\r\n");
     //     return FH_BL_UPGRADE_TYPE_FLAG; // 进入升级模式
     // }
-    else if (upgrade_check_cb) { // 用户自定义检测(如SD卡固件文件)
+    if (upgrade_check_cb) { // 用户自定义检测(如SD卡固件文件)
         return upgrade_check_cb(info);
     } else {
         return FH_BL_UPGRADE_TYPE_NONE; // 正常启动
@@ -309,11 +301,9 @@ static void fh_bl_hello(fh_bl_info_t *info)
  * @brief 跳转至app程序
  *
  * @param app_addr
- * @param pre_app_hook 跳转前执行的用户钩子, 为NULL则不执行
- * @param info 传给钩子的bootloader信息指针
  * @return int 指针不合法返回-1
  */
-static int fh_bl_jmp_to_app(int app_addr, fh_bl_pre_app_hook_t pre_app_hook, fh_bl_info_t *info)
+static int fh_bl_jmp_to_app(int app_addr)
 {
     typedef void (*app_fun_t)(void);
     app_fun_t app_fun = (app_fun_t)*(uint32_t *)(app_addr + 4);
@@ -324,10 +314,6 @@ static int fh_bl_jmp_to_app(int app_addr, fh_bl_pre_app_hook_t pre_app_hook, fh_
     // 检查栈顶指针合法性
     if(((*(uint32_t*)app_addr)&0x2FFC0000) != 0x20000000) {   //检查栈顶地址是否合法.(0x2000 0000 ~ 0x2003 0000)
         return -1;
-    }
-    // 指针校验通过, 即将跳转APP, 先执行用户自定义钩子(此时外设与中断仍可用)
-    if (pre_app_hook) {
-        pre_app_hook(info);
     }
     __disable_irq();
     //停用 HAL 和系统节拍
@@ -358,10 +344,10 @@ int fh_bl_upgrade(fh_bl_upgrade_type_e upgrade_type)
 {
     size_t app_size = 0;
     int update_ret = 0;
-    if (upgrade_type == FH_BL_UPGRADE_TYPE_SD && upgrade_exec_cb) { // SD卡升级走用户自定义回调
-        update_ret = upgrade_exec_cb(&app_size);
-    } else if (upgrade_type == FH_BL_UPGRADE_TYPE_KEY) { // 默认UART升级
+    if (upgrade_type == FH_BL_UPGRADE_TYPE_UART) { //UART升级
         update_ret = fh_bl_update(&app_size);
+    } else if (upgrade_exec_cb) { //走用户自定义回调// 
+        update_ret = upgrade_exec_cb(&app_size, upgrade_type);
     }
     if (update_ret != 0) {
         // 处理升级失败的情况 软重启
@@ -386,6 +372,9 @@ fh_bl_boot_status_e fh_bl_boot(fh_bl_pre_app_hook_t pre_app_hook)
     bl_info.boot_version = FH_BL_VERSION; // 更新bootloader版本
     fh_bl_read_app_metadata(&bl_info);
     fh_bl_hello(&bl_info);
+    if (pre_app_hook) { // 指针校验通过, 即将跳转APP, 先执行用户自定义钩子(此时外设与中断仍可用)
+        pre_app_hook(&bl_info);
+    }
     fh_bl_upgrade_type_e upgrade_type = fh_bl_update_check(&bl_info);
     if (upgrade_type != FH_BL_UPGRADE_TYPE_NONE) { // 需要升级
         ret = BL_BOOT_NEED_UPGRADE;
@@ -395,7 +384,7 @@ fh_bl_boot_status_e fh_bl_boot(fh_bl_pre_app_hook_t pre_app_hook)
         ret = BL_BOOT_SUCCESS;
         fh_bl_info_write(&bl_info);
         FH_BL_PRINT("Boot to app...\r\r\r\r\r\r\r\r\n");
-        if (fh_bl_jmp_to_app(FH_BL_APP_ADDR, pre_app_hook, &bl_info) != 0) {
+        if (fh_bl_jmp_to_app(FH_BL_APP_ADDR) != 0) {
             FH_BL_PRINT("failed to jump to app\r\n");
             FH_BL_PRINT("MSP Err!!!\r\n");
             FH_BL_PRINT("Reboot ...\r\n");

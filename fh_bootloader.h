@@ -2,7 +2,7 @@
  * @Author: ischen.x ischen.x@foxmail.com
  * @Date: 2026-08-21 15:48:10
  * @LastEditors: ischen.x ischen.x@foxmail.com
- * @LastEditTime: 2026-11-27 13:34:03
+ * @LastEditTime: 2026-12-17 14:14:28
  * 
  * Copyright (c) 2026 by fhchengz, All Rights Reserved. 
  */
@@ -27,6 +27,8 @@ typedef enum { // 开机 或者升级
     FH_BL_UPGRADE_TYPE_KEY,      // 按键触发升级
     FH_BL_UPGRADE_TYPE_FLAG,     // 升级标志触发升级
     FH_BL_UPGRADE_TYPE_SD,       // SD卡固件文件触发升级
+    FH_BL_UPGRADE_TYPE_USB_CDC,  // USBCDC触发升级
+    FH_BL_UPGRADE_TYPE_UART,     // uart触发升级
 } fh_bl_upgrade_type_e;
 
 typedef struct
@@ -84,7 +86,7 @@ int fh_bl_info_write(fh_bl_info_t *info);
 // 用户自定义升级检测回调: 返回非FH_BL_UPGRADE_TYPE_NONE表示进入对应升级流程
 typedef fh_bl_upgrade_type_e (*fh_bl_upgrade_check_cb_t)(fh_bl_info_t *info);
 // 用户自定义升级执行回调: 数据源由回调自己负责(如SD卡), 返回0表示升级成功
-typedef int (*fh_bl_upgrade_exec_cb_t)(size_t *app_size);
+typedef int (*fh_bl_upgrade_exec_cb_t)(size_t *app_size, fh_bl_upgrade_type_e upgrade_type);
 
 // 注册自定义升级源, 传NULL表示不注册; 未注册时SD类型会回退到默认UART升级
 void fh_bl_register_upgrade(fh_bl_upgrade_check_cb_t check_cb, fh_bl_upgrade_exec_cb_t exec_cb);
