@@ -207,25 +207,27 @@ static fh_bl_upgrade_type_e fh_bl_update_check(fh_bl_info_t *info)
     }
 }
 
-static int fh_bl_ack(uint32_t pack_id)
+static int fh_bl_ack(uint32_t pack_id, fh_bl_io_send_t send)
 {
     int ret = 0;
-    uint8_t ack_buf[sizeof(fh_stream_frame_t) + sizeof(uint32_t) + sizeof(crc_type)]; // ACK帧缓冲区，包含帧头、tag、length、value和crc
+    static uint8_t ack_buf[sizeof(fh_stream_frame_t) + sizeof(uint32_t) + sizeof(crc_type)]; // ACK帧缓冲区，包含帧头、tag、length、value和crc; static是因为USB CDC零拷贝发送期间缓冲必须保持有效
     ret = fh_stream_pack(ack_buf, FH_STREAM_TAG_ACK, (value_type *)&pack_id, sizeof(uint32_t)); // 打包ACK帧，tag为ACK，value为pack_id
-    fh_bl_packet_send(ack_buf, ret);
-    return ret;
+    return send(ack_buf, ret);
 }
 
-static int fh_bl_update(size_t *app_size)
+int fh_bl_update_io(size_t *app_size, fh_bl_io_read_t read_byte, fh_bl_io_send_t send)
 {
+    if (read_byte == NULL || send == NULL) {
+        return -1;
+    }
     uint8_t mem[sizeof(fh_stream_frame_t) + (1 << sizeof(length_type) * 8)];
-    fh_stream_frame_t *freame = (fh_stream_frame_t *)mem; 
+    fh_stream_frame_t *freame = (fh_stream_frame_t *)mem;
     fh_bl_clear_app();                  //清除APP区域FLASH数据
     static uint32_t pack_id_idx = 0;
     pack_id_idx = 0;                        //重置数据包ID
     for (;;) {
         uint8_t buf;
-        if (Read_RingBuff(&Uart1_RingBuff, &buf) == RINGBUFF_ERR) {
+        if (read_byte(&buf) != 0) {
             continue;
         }
         if (fh_stream_unpack(buf, freame) != FH_STREAM_EVENT_FRAME_RECEIVED) {
@@ -239,22 +241,22 @@ static int fh_bl_update(size_t *app_size)
                     continue;
                 }
                 fh_bl_firmware_write(packet->data, freame->length - sizeof(packet->pack_id)); // 写入数据到flash，去掉数据包ID的长度
-                fh_bl_ack(pack_id_idx); // 发送ACK
+                fh_bl_ack(pack_id_idx, send); // 发送ACK
                 pack_id_idx++; // 数据包ID加1
                 break;
             case FH_STREAM_TAG_CMD: // 接收结束，校验crc跳转到APP
                 fh_bl_firmware_finish(app_size); // 写入最后剩下的数据到flash
                 if (fh_bl_crc_check(FH_BL_APP_ADDR, *app_size, *(uint32_t *)freame->value) == 0) { // 校验APP的CRC
-                    fh_bl_ack(0); // 发送升级成功ACK
+                    fh_bl_ack(0, send); // 发送升级成功ACK
                     return 0; // 升级成功
                 } else { // 校验失败，清除APP区域FLASH数据，重置写入指针，继续等待数据
-                    FH_BL_PRINT("app crc check failed\r\n"); 
+                    FH_BL_PRINT("app crc check failed\r\n");
                     fh_bl_clear_app();
-                    fh_bl_ack(1); 
+                    fh_bl_ack(1, send);
                     flash_write_ptr = FH_BL_APP_ADDR; //重置FLASH写入指针
                     write_ptr = 0;           //重置写入缓冲区指针
                     pack_id_idx = 0;             //重置数据包ID
-                    return -1; 
+                    return -1;
                 }
                 break;
             default:
@@ -340,13 +342,23 @@ static int fh_bl_jmp_to_app(int app_addr)
 
 fh_bl_info_t bl_info;
 
-int fh_bl_upgrade(fh_bl_upgrade_type_e upgrade_type) 
+static int fh_bl_uart_read_byte(uint8_t *byte) // UART升级数据源: 读UART1环形缓冲
+{
+    return (Read_RingBuff(&Uart1_RingBuff, byte) == RINGBUFF_OK) ? 0 : -1;
+}
+
+static int fh_bl_uart_send(uint8_t *data, uint16_t len) // UART升级ACK发送
+{
+    return fh_bl_packet_send(data, len) ? -1 : 0;
+}
+
+int fh_bl_upgrade(fh_bl_upgrade_type_e upgrade_type)
 {
     size_t app_size = 0;
     int update_ret = 0;
     if (upgrade_type == FH_BL_UPGRADE_TYPE_UART) { //UART升级
-        update_ret = fh_bl_update(&app_size);
-    } else if (upgrade_exec_cb) { //走用户自定义回调// 
+        update_ret = fh_bl_update_io(&app_size, fh_bl_uart_read_byte, fh_bl_uart_send);
+    } else if (upgrade_exec_cb) { //走用户自定义回调//
         update_ret = upgrade_exec_cb(&app_size, upgrade_type);
     }
     if (update_ret != 0) {

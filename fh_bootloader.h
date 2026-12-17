@@ -91,6 +91,14 @@ typedef int (*fh_bl_upgrade_exec_cb_t)(size_t *app_size, fh_bl_upgrade_type_e up
 // 注册自定义升级源, 传NULL表示不注册; 未注册时SD类型会回退到默认UART升级
 void fh_bl_register_upgrade(fh_bl_upgrade_check_cb_t check_cb, fh_bl_upgrade_exec_cb_t exec_cb);
 
+// 流式升级IO回调: read_byte返回0表示读到1个字节, 非0表示暂无数据; send返回0表示发送成功
+typedef int (*fh_bl_io_read_t)(uint8_t *byte);
+typedef int (*fh_bl_io_send_t)(uint8_t *data, uint16_t len);
+
+// 基于fh_stream协议的流式固件升级(fh_bl_update的IO抽象版),
+// 由read_byte/send决定传输通道(UART/USB CDC等), 复用同一套pack_id递增与整固件CRC32校验状态机
+int fh_bl_update_io(size_t *app_size, fh_bl_io_read_t read_byte, fh_bl_io_send_t send);
+
 // 固件写入流水线, 供外部升级源(如SD卡)复用: 内部缓冲并按4字节对齐写Flash
 int fh_bl_firmware_write(uint8_t *data, uint16_t len);
 int fh_bl_firmware_finish(size_t *app_size); // 写入剩余数据并计算APP大小
